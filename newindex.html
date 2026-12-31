@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Kindle Chess</title>
+<style>
+  body { font-family: sans-serif; background: #fff; color: #000; text-align: center; margin: 0; padding: 8px; }
+  h2 { margin: 4px 0 8px 0; font-size: 20px; }
+  .controls { margin-bottom: 8px; }
+  select, button { font-size: 16px; padding: 6px 10px; border: 2px solid #000; background: #fff; color: #000; font-weight: bold; margin: 2px; }
+  button:active { background: #000; color: #fff; }
+  #status { font-size: 17px; font-weight: bold; margin: 6px 0; min-height: 22px; }
+  table { border-collapse: collapse; margin: 0 auto; border: 3px solid #000; }
+  td { width: 42px; height: 42px; text-align: center; vertical-align: middle; font-size: 32px; line-height: 1; border: 1px solid #000; cursor: pointer; user-select: none; }
+  .light { background: #ffffff; }
+  .dark { background: #cccccc; }
+  .sel { outline: 4px solid #000; outline-offset: -4px; background: #999999 !important; }
+  .hint { background: #e6e6e6 !important; font-weight: bold; }
+</style>
+</head>
+<body>
+  <h2>KINDLE CHESS</h2>
+  <div class="controls">
+    <select id="mode" onchange="resetGame()">
+      <option value="1">Bot: Easy</option>
+      <option value="2" selected>Bot: Medium</option>
+      <option value="3">Bot: Hard</option>
+      <option value="0">1v1 Pass &amp; Play</option>
+    </select>
+    <button onclick="resetGame()">New Game</button>
+  </div>
+  <div id="status">White's Turn</div>
+  <table id="board"></table>
+
+<script>
+var GLYPHS = {
+  'P':'\u2659','R':'\u2656','N':'\u2658','B':'\u2657','Q':'\u2655','K':'\u2654',
+  'p':'\u265F','r':'\u265C','n':'\u265E','b':'\u265D','q':'\u265B','k':'\u265A'
+};
+var VALS = { 'p':100, 'n':320, 'b':330, 'r':500, 'q':900, 'k':20000 };
+var board = [];
+var turn = 'w';
+var selected = null;
+var legalTargets = [];
+var gameOver = false;
+
+function isUpper(c) { return c >= 'A' && c <= 'Z'; }
+function pieceColor(p) { return p === '.' ? null : (isUpper(p) ? 'w' : 'b'); }
+
+function resetGame() {
+  board = [
+    ['r','n','b','q','k','b','n','r'],
+    ['p','p','p','p','p','p','p','p'],
+    ['.','.','.','.','.','.','.','.'],
+    ['.','.','.','.','.','.','.','.'],
+    ['.','.','.','.','.','.','.','.'],
+    ['.','.','.','.','.','.','.','.'],
+    ['P','P','P','P','P','P','P','P'],
+    ['R','N','B','Q','K','B','N','R']
+  ];
+  turn = 'w';
+  selected = null;
+  legalTargets = [];
+  gameOver = false;
+  setStatus("White's Turn");
+  render();
+}
+
+function setStatus(msg) {
+  document.getElementById('status').innerHTML = msg;
+}
+
+function render() {
+  var tbl = document.getElementById('board');
+  var html = '';
+  for (var r = 0; r < 8; r++) {
+    html += '<tr>';
+    for (var c = 0; c < 8; c++) {
+      var cls = ((r + c) % 2 === 0) ? 'light' : 'dark';
+      if (selected && selected.r === r && selected.c === c) cls += ' sel';
+      var isHint = false;
+      for (var i = 0; i < legalTargets.length; i++) {
+        if (legalTargets[i].tr === r && legalTargets[i].tc === c) { isHint = true; break; }
+      }
+      if (isHint) cls += ' hint';
+      var p = board[r][c];
+      var txt = (p !== '.') ? GLYPHS[p] : (isHint ? '&bull;' : '');
+      html += '<td class="' + cls + '" onclick="onCell(' + r + ',' + c + ')">' + txt + '</td>';
+    }
+    html += '</tr>';
+  }
+  tbl.innerHTML = html;
+}
+
+function inBounds(r, c) { return r >= 0 && r < 8 && c >= 0 && c < 8; }
+
+function cloneBoard(b) {
+  var nb = [];
+  for (var r = 0; r < 8; r++) nb.push(b[r].slice(0));
+  return nb;
+}
+
+function getPseudoMoves(b, side) {
+  var moves = [];
+  for (var r = 0; r < 8; r++) {
+    for (var c = 0; c < 8; c++) {
+      var p = b[r][c];
+      if (pieceColor(p) !== side) continue;
+      var t = p.toLowerCase();
+      if (t === 'p') {
+        var dir = (side === 'w') ? -1 : 1;
+        var startRow = (side === 'w') ? 6 : 1;
+        if (inBounds(r + dir, c) && b[r + dir][c] === '.') {
+          moves.push({fr:r, fc:c, tr:r+dir, tc:c});
+          if (r === startRow && b[r + 2*dir][c] === '.') {
+            moves.push({fr:r, fc:c, tr:r+2*dir, tc:c});
+          }
+        }
+        var dc = [-1, 1];
+        for (var i = 0; i < 2; i++) {
+          var nr = r + dir, nc = c + dc[i];
+          if (inBounds(nr, nc) && b[nr][nc] !== '.' && pieceColor(b[nr][nc]) !== side) {
+            moves.push({fr:r, fc:c, tr:nr, tc:nc});
+          }
+        }
+      } else if (t === 'n') {
+        var jumps = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+        for (var j = 0; j < jumps.length; j++) {
+          var nr = r + jumps[j][0], nc = c + jumps[j][1];
+          if (inBounds(nr, nc) && pieceColor(b[nr][nc]) !== side) moves.push({fr:r, fc:c, tr:nr, tc:nc});
+        }
+      } else if (t === 'k') {
+        for (var dr = -1; dr <= 1; dr++) {
+          for (var dc2 = -1; dc2 <= 1; dc2++) {
+            if (dr === 0 && dc2 === 0) continue;
+            var nr = r + dr, nc = c + dc2;
+            if (inBounds(nr, nc) && pieceColor(b[nr][nc]) !== side) moves.push({fr:r, fc:c, tr:nr, tc:nc});
+          }
+        }
+      } else {
+        var dirs = [];
+        if (t === 'r' || t === 'q') dirs = dirs.concat([[-1,0],[1,0],[0,-1],[0,1]]);
+        if (t === 'b' || t === 'q') dirs = dirs.concat([[-1,-1],[-1,1],[1,-1],[1,1]]);
+        for (var d = 0; d < dirs.length; d++) {
+          var nr = r + dirs[d][0], nc = c + dirs[d][1];
+          while (inBounds(nr, nc)) {
+            if (b[nr][nc] === '.') {
+              moves.push({fr:r, fc:c, tr:nr, tc:nc});
+            } else {
+              if (pieceColor(b[nr][nc]) !== side) moves.push({fr:r, fc:c, tr:nr, tc:nc});
+              break;
+            }
+            nr += dirs[d][0]; nc += dirs[d][1];
+          }
+        }
+      }
+    }
+  }
+  return moves;
+}
+
+function applyMove(b, m) {
+  var nb = cloneBoard(b);
+  var p = nb[m.fr][m.fc];
+  nb[m.fr][m.fc] = '.';
+  if (p === 'P' && m.tr === 0) p = 'Q';
+  if (p === 'p' && m.tr === 7) p = 'q';
+  nb[m.tr][m.tc] = p;
+  return nb;
+}
+
+function isKingInCheck(b, side) {
+  var kingChar = (side === 'w') ? 'K' : 'k';
+  var kr = -1, kc = -1;
+  for (var r = 0; r < 8; r++) {
+    for (var c = 0; c < 8; c++) {
+      if (b[r][c] === kingChar) { kr = r; kc = c; break; }
+    }
+  }
+  var opp = (side === 'w') ? 'b' : 'w';
+  var oppMoves = getPseudoMoves(b, opp);
+  for (var i = 0; i < oppMoves.length; i++) {
+    if (oppMoves[i].tr === kr && oppMoves[i].tc === kc) return true;
+  }
+  return false;
+}
+
+function getLegalMoves(b, side) {
+  var pseudo = getPseudoMoves(b, side);
+  var legal = [];
+  for (var i = 0; i < pseudo.length; i++) {
+    var nb = applyMove(b, pseudo[i]);
+    if (!isKingInCheck(nb, side)) legal.push(pseudo[i]);
+  }
+  return legal;
+}
+
+function evaluate(b) {
+  var score = 0;
+  for (var r = 0; r < 8; r++) {
+    for (var c = 0; c < 8; c++) {
+      var p = b[r][c];
+      if (p === '.') continue;
+      var v = VALS[p.toLowerCase()];
+      var centerBonus = (3.5 - Math.abs(3.5 - r)) + (3.5 - Math.abs(3.5 - c));
+      if (isUpper(p)) score -= (v + centerBonus * 4);
+      else score += (v + centerBonus * 4);
+    }
+  }
+  return score;
+}
+
+function minimax(b, depth, alpha, beta, maxing) {
+  var side = maxing ? 'b' : 'w';
+  var moves = getLegalMoves(b, side);
+  if (depth === 0 || moves.length === 0) {
+    if (moves.length === 0) {
+      if (isKingInCheck(b, side)) return maxing ? -99999 : 99999;
+      return 0;
+    }
+    return evaluate(b);
+  }
+  if (maxing) {
+    var maxEval = -999999;
+    for (var i = 0; i < moves.length; i++) {
+      var ev = minimax(applyMove(b, moves[i]), depth - 1, alpha, beta, false);
+      if (ev > maxEval) maxEval = ev;
+      if (ev > alpha) alpha = ev;
+      if (beta <= alpha) break;
+    }
+    return maxEval;
+  } else {
+    var minEval = 999999;
+    for (var j = 0; j < moves.length; j++) {
+      var ev2 = minimax(applyMove(b, moves[j]), depth - 1, alpha, beta, true);
+      if (ev2 < minEval) minEval = ev2;
+      if (ev2 < beta) beta = ev2;
+      if (beta <= alpha) break;
+    }
+    return minEval;
+  }
+}
+
+function makeBotMove() {
+  if (gameOver) return;
+  var depth = parseInt(document.getElementById('mode').value, 10);
+  var moves = getLegalMoves(board, 'b');
+  if (moves.length === 0) return;
+
+  var chosen = moves[0];
+  if (depth === 1 && Math.random() < 0.45) {
+    chosen = moves[Math.floor(Math.random() * moves.length)];
+  } else {
+    var bestScore = -999999;
+    for (var i = 0; i < moves.length; i++) {
+      var score = minimax(applyMove(board, moves[i]), depth - 1, -999999, 999999, false);
+      score += (Math.random() * 6 - 3);
+      if (score > bestScore) { bestScore = score; chosen = moves[i]; }
+    }
+  }
+  board = applyMove(board, chosen);
+  turn = 'w';
+  checkGameState();
+  render();
+}
+
+function checkGameState() {
+  var moves = getLegalMoves(board, turn);
+  var inCheck = isKingInCheck(board, turn);
+  var name = (turn === 'w') ? 'White' : 'Black';
+  if (moves.length === 0) {
+    gameOver = true;
+    if (inCheck) setStatus('Checkmate! ' + (turn === 'w' ? 'Black' : 'White') + ' wins!');
+    else setStatus('Stalemate! Draw.');
+  } else if (inCheck) {
+    setStatus(name + ' is in Check!');
+  } else {
+    setStatus(name + "'s Turn");
+  }
+}
+
+function onCell(r, c) {
+  if (gameOver) return;
+  var mode = parseInt(document.getElementById('mode').value, 10);
+  if (mode > 0 && turn === 'b') return;
+
+  for (var i = 0; i < legalTargets.length; i++) {
+    if (legalTargets[i].tr === r && legalTargets[i].tc === c) {
+      board = applyMove(board, legalTargets[i]);
+      selected = null;
+      legalTargets = [];
+      turn = (turn === 'w') ? 'b' : 'w';
+      checkGameState();
+      render();
+      if (!gameOver && mode > 0 && turn === 'b') {
+        setStatus('Bot thinking...');
+        setTimeout(makeBotMove, 150);
+      }
+      return;
+    }
+  }
+
+  if (pieceColor(board[r][c]) === turn) {
+    selected = {r: r, c: c};
+    var all = getLegalMoves(board, turn);
+    legalTargets = [];
