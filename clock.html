@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Kindle Chess Clock</title>
+<style>
+  body { font-family: sans-serif; background: #ffffff; color: #000000; text-align: center; margin: 0; padding: 6px; }
+  .bar { margin: 4px 0 6px 0; }
+  button { font-size: 14px; font-weight: bold; padding: 6px 9px; border: 2px solid #000000; background: #ffffff; color: #000000; margin: 2px; cursor: pointer; }
+  input { width: 44px; font-size: 14px; font-weight: bold; text-align: center; padding: 5px; border: 2px solid #000000; background: #ffffff; color: #000000; }
+  label { font-size: 13px; font-weight: bold; margin: 0 2px; }
+  .pad { border: 2px solid #000000; padding: 20px 10px; margin: 6px auto; max-width: 440px; background: #ffffff; color: #000000; cursor: pointer; user-select: none; }
+  .active { border: 8px solid #000000 !important; padding: 14px 4px !important; }
+  .flipped { transform: rotate(180deg); -webkit-transform: rotate(180deg); }
+  .label-row { font-size: 16px; font-weight: bold; letter-spacing: 1px; }
+  .time { font-size: 70px; font-weight: bold; font-family: monospace; line-height: 1.1; margin: 6px 0; color: #000000; }
+  .moves { font-size: 14px; font-weight: bold; }
+  #flashMask { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000000; z-index: 9999; }
+</style>
+</head>
+<body>
+
+  <div id="flashMask"></div>
+
+  <div class="pad flipped" id="padB" onclick="tapClock('B')">
+    <div class="label-row">BLACK <span id="statB"></span></div>
+    <div class="time" id="timeB">10:00</div>
+    <div class="moves">Moves: <span id="movB">0</span></div>
+  </div>
+
+  <div class="bar">
+    <button onclick="setControl(1, 0)">1m</button>
+    <button onclick="setControl(3, 2)">3|2</button>
+    <button onclick="setControl(5, 0)">5m</button>
+    <button onclick="setControl(10, 0)">10m</button>
+    <button onclick="setControl(15, 10)">15|10</button>
+  </div>
+
+  <div class="bar">
+    <label>Min:</label><input type="number" id="inMin" value="10" min="1" max="180">
+    <label>+Sec:</label><input type="number" id="inInc" value="0" min="0" max="60">
+    <button onclick="applyCustom()">SET</button>
+    <button id="pauseBtn" onclick="togglePause()">PAUSE</button>
+    <button onclick="resetClock()">RESET</button>
+    <button onclick="cleanScreen()">CLEAN</button>
+  </div>
+
+  <div class="pad" id="padW" onclick="tapClock('W')">
+    <div class="label-row">WHITE <span id="statW">[ TAP TO START ]</span></div>
+    <div class="time" id="timeW">10:00</div>
+    <div class="moves">Moves: <span id="movW">0</span></div>
+  </div>
+
+<script>
+var baseSeconds = 600;
+var incSeconds = 0;
+var secW = 600;
+var secB = 600;
+var movesW = 0;
+var movesB = 0;
+var activeSide = null;
+var paused = false;
+var flagged = false;
+var timerId = null;
+var lastShownW = '';
+var lastShownB = '';
+
+function pad(n) {
+  return (n < 10 ? '0' : '') + n;
+}
+
+function fmt(total) {
+  if (total < 0) total = 0;
+  var m = Math.floor(total / 60);
+  var s = total % 60;
+  return pad(m) + ':' + pad(s);
+}
+
+function updateTimesOnly() {
+  var strW = fmt(secW);
+  var strB = fmt(secB);
+  if (strW !== lastShownW) {
+    document.getElementById('timeW').innerHTML = strW;
+    lastShownW = strW;
+  }
+  if (strB !== lastShownB) {
+    document.getElementById('timeB').innerHTML = strB;
+    lastShownB = strB;
+  }
+}
+
+function renderState() {
+  updateTimesOnly();
+  document.getElementById('movW').innerHTML = movesW;
+  document.getElementById('movB').innerHTML = movesB;
+
+  var pW = document.getElementById('padW');
+  var pB = document.getElementById('padB');
+  pW.className = 'pad' + (activeSide === 'W' && !paused && !flagged ? ' active' : '');
+  pB.className = 'pad flipped' + (activeSide === 'B' && !paused && !flagged ? ' active' : '');
+
+  var labelW = '';
+  var labelB = '';
+  if (flagged) {
+    if (secW === 0) labelW = '[ TIME OUT ]';
+    if (secB === 0) labelB = '[ TIME OUT ]';
+  } else if (activeSide === null) {
+    labelW = '[ TAP TO START ]';
+  } else if (paused) {
+    labelW = '[ PAUSED ]';
+    labelB = '[ PAUSED ]';
+  } else if (activeSide === 'W') {
+    labelW = '[ RUNNING ]';
+  } else {
+    labelB = '[ RUNNING ]';
+  }
+
+  document.getElementById('statW').innerHTML = labelW;
+  document.getElementById('statB').innerHTML = labelB;
+  document.getElementById('pauseBtn').innerHTML = paused ? 'RESUME' : 'PAUSE';
+}
+
+function stopLoop() {
+  if (timerId !== null) {
+    clearInterval(timerId);
+    timerId = null;
+  }
+}
+
+function tick() {
+  if (paused || flagged || activeSide === null) return;
+  if (activeSide === 'W') {
+    secW--;
+    if (secW <= 0) {
+      secW = 0;
+      flagged = true;
+      stopLoop();
+      renderState();
+      return;
+    }
+  } else {
+    secB--;
+    if (secB <= 0) {
+      secB = 0;
+      flagged = true;
+      stopLoop();
+      renderState();
+      return;
+    }
+  }
+  updateTimesOnly();
+}
+
+function startLoop() {
+  if (timerId === null) {
+    timerId = setInterval(tick, 1000);
+  }
+}
+
+function tapClock(side) {
+  if (flagged) return;
+  if (paused) {
+    paused = false;
+    startLoop();
+    renderState();
+    return;
+  }
+  if (activeSide === null) {
+    activeSide = (side === 'B') ? 'W' : 'B';
+    startLoop();
+    renderState();
+    return;
+  }
+  if (activeSide === side) {
+    if (side === 'W') {
+      secW += incSeconds;
+      movesW++;
+      activeSide = 'B';
+    } else {
+      secB += incSeconds;
+      movesB++;
+      activeSide = 'W';
+    }
+    renderState();
+  }
+}
+
+function togglePause() {
+  if (activeSide === null || flagged) return;
+  paused = !paused;
+  if (paused) stopLoop();
+  else startLoop();
+  renderState();
+}
+
+function resetClock() {
+  stopLoop();
+  secW = baseSeconds;
+  secB = baseSeconds;
+  movesW = 0;
+  movesB = 0;
+  activeSide = null;
+  paused = false;
+  flagged = false;
+  lastShownW = '';
+  lastShownB = '';
+  renderState();
+}
+
+function setControl(mins, inc) {
+  baseSeconds = mins * 60;
+  incSeconds = inc;
+  document.getElementById('inMin').value = mins;
+  document.getElementById('inInc').value = inc;
+  resetClock();
+}
+
+function applyCustom() {
+  var m = parseInt(document.getElementById('inMin').value, 10);
+  var i = parseInt(document.getElementById('inInc').value, 10);
+  if (isNaN(m) || m < 1) m = 1;
+  if (isNaN(i) || i < 0) i = 0;
+  baseSeconds = m * 60;
+  incSeconds = i;
+  resetClock();
+}
+
+function cleanScreen() {
+  var mask = document.getElementById('flashMask');
+  mask.style.display = 'block';
+  setTimeout(function() {
+    mask.style.display = 'none';
+    lastShownW = '';
+    lastShownB = '';
+    renderState();
+  }, 250);
+}
+
+renderState();
+</script>
+</body>
+</html>
